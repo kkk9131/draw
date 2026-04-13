@@ -1,4 +1,7 @@
 export type DrawingObjectType = "pen" | "marker" | "arrow";
+export type DrawingColor = "black" | "red" | "blue" | "green";
+export type MarkerShape = "circle" | "triangle" | "square";
+export type ArrowDirection = "up" | "down" | "left" | "right";
 
 export type Point = {
   x: number;
@@ -10,6 +13,9 @@ export type DrawingObject = {
   type: DrawingObjectType;
   label?: string;
   points?: Point[];
+  color?: DrawingColor;
+  markerShape?: MarkerShape;
+  arrowDirection?: ArrowDirection;
 };
 
 export type DrawingDocument = {

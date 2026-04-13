@@ -1,12 +1,15 @@
 "use client";
 
-import { type PointerEvent, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { createDefaultDrawing } from "@/lib/drawing/default-drawing";
 import type {
+  ArrowDirection,
+  DrawingColor,
   DrawingDocument,
   DrawingObject,
   DrawingObjectType,
+  MarkerShape,
   Point,
 } from "@/lib/drawing/types";
 import { validateDrawing } from "@/lib/drawing/validate";
@@ -18,10 +21,90 @@ type ToolDefinition = {
   label: string;
 };
 
+type ToolSettings = {
+  penColor: DrawingColor;
+  markerColor: DrawingColor;
+  markerShape: MarkerShape;
+  arrowColor: DrawingColor;
+  arrowDirection: ArrowDirection;
+};
+
+type OptionDefinition<T extends string> = {
+  value: T;
+  label: string;
+};
+
 const objectTypeLabels: Record<DrawingObjectType, string> = {
   pen: "ペン",
   marker: "マーカー",
-  arrow: "→",
+  arrow: "矢印",
+};
+
+const colorLabels: Record<DrawingColor, string> = {
+  black: "黒",
+  red: "赤",
+  blue: "青",
+  green: "緑",
+};
+
+const markerShapeLabels: Record<MarkerShape, string> = {
+  circle: "○",
+  triangle: "△",
+  square: "◻︎",
+};
+
+const arrowDirectionLabels: Record<ArrowDirection, string> = {
+  up: "↑",
+  down: "↓",
+  left: "←",
+  right: "→",
+};
+
+const colorButtonStyles: Record<DrawingColor, string> = {
+  black: "bg-[#1f2937]",
+  red: "bg-[#c84c4c]",
+  blue: "bg-[#215f9a]",
+  green: "bg-[#2f6f4f]",
+};
+
+const colorStyles: Record<
+  DrawingColor,
+  {
+    stroke: string;
+    selectedStroke: string;
+    text: string;
+    soft: string;
+    selectedSoft: string;
+  }
+> = {
+  black: {
+    stroke: "#1f2937",
+    selectedStroke: "#111827",
+    text: "#1f2937",
+    soft: "rgba(31, 41, 55, 0.16)",
+    selectedSoft: "rgba(31, 41, 55, 0.26)",
+  },
+  red: {
+    stroke: "#c84c4c",
+    selectedStroke: "#9f2f2f",
+    text: "#8f2b2b",
+    soft: "rgba(200, 76, 76, 0.18)",
+    selectedSoft: "rgba(200, 76, 76, 0.3)",
+  },
+  blue: {
+    stroke: "#215f9a",
+    selectedStroke: "#0f3d6b",
+    text: "#18486f",
+    soft: "rgba(33, 95, 154, 0.18)",
+    selectedSoft: "rgba(33, 95, 154, 0.28)",
+  },
+  green: {
+    stroke: "#2f6f4f",
+    selectedStroke: "#1f5c43",
+    text: "#24583d",
+    soft: "rgba(47, 111, 79, 0.2)",
+    selectedSoft: "rgba(47, 111, 79, 0.3)",
+  },
 };
 
 const tools: ToolDefinition[] = [
@@ -35,12 +118,32 @@ const tools: ToolDefinition[] = [
   },
   {
     value: "arrow",
-    label: "→",
+    label: "矢印",
   },
   {
     value: "select",
     label: "選択",
   },
+];
+
+const colorOptions: OptionDefinition<DrawingColor>[] = [
+  { value: "black", label: "黒" },
+  { value: "red", label: "赤" },
+  { value: "blue", label: "青" },
+  { value: "green", label: "緑" },
+];
+
+const markerShapeOptions: OptionDefinition<MarkerShape>[] = [
+  { value: "circle", label: "○" },
+  { value: "triangle", label: "△" },
+  { value: "square", label: "◻︎" },
+];
+
+const arrowDirectionOptions: OptionDefinition<ArrowDirection>[] = [
+  { value: "up", label: "↑" },
+  { value: "down", label: "↓" },
+  { value: "left", label: "←" },
+  { value: "right", label: "→" },
 ];
 
 function createSeedDrawing(): DrawingDocument {
@@ -57,7 +160,7 @@ function createSeedDrawing(): DrawingDocument {
       {
         id: "pen-1",
         type: "pen",
-        label: "外壁ライン",
+        color: "black",
         points: [
           { x: 180, y: 240 },
           { x: 1200, y: 260 },
@@ -66,19 +169,18 @@ function createSeedDrawing(): DrawingDocument {
       {
         id: "marker-1",
         type: "marker",
-        label: "注意エリア",
-        points: [
-          { x: 300, y: 420 },
-          { x: 920, y: 420 },
-        ],
+        color: "red",
+        markerShape: "circle",
+        points: [{ x: 620, y: 420 }],
       },
       {
         id: "arrow-1",
         type: "arrow",
-        label: "入口導線",
+        color: "blue",
+        arrowDirection: "right",
         points: [
           { x: 480, y: 640 },
-          { x: 980, y: 520 },
+          { x: 980, y: 640 },
         ],
       },
     ],
@@ -97,18 +199,71 @@ function snapPoint(point: Point, grid: number) {
   };
 }
 
+function getObjectColor(object: DrawingObject): DrawingColor {
+  return object.color ?? (object.type === "marker" ? "red" : object.type === "arrow" ? "blue" : "black");
+}
+
+function getMarkerShape(object: DrawingObject): MarkerShape {
+  return object.markerShape ?? "circle";
+}
+
+function getArrowDirection(object: DrawingObject): ArrowDirection {
+  return object.arrowDirection ?? "right";
+}
+
+function constrainArrowPoint(startPoint: Point, endPoint: Point, direction: ArrowDirection): Point {
+  const distance = Math.max(
+    Math.abs(endPoint.x - startPoint.x),
+    Math.abs(endPoint.y - startPoint.y),
+    1,
+  );
+
+  if (direction === "up") {
+    return { x: startPoint.x, y: startPoint.y - distance };
+  }
+
+  if (direction === "down") {
+    return { x: startPoint.x, y: startPoint.y + distance };
+  }
+
+  if (direction === "left") {
+    return { x: startPoint.x - distance, y: startPoint.y };
+  }
+
+  return { x: startPoint.x + distance, y: startPoint.y };
+}
+
 function createObjectAt(
   type: DrawingObjectType,
   startPoint: Point,
   endPoint: Point,
   index: number,
+  settings: ToolSettings,
 ): DrawingObject {
-  const label = type === "arrow" ? `矢印 ${index}` : `${objectTypeLabels[type]} ${index}`;
+  if (type === "pen") {
+    return {
+      id: `${type}-${index}`,
+      type,
+      color: settings.penColor,
+      points: [startPoint, endPoint],
+    };
+  }
+
+  if (type === "marker") {
+    return {
+      id: `${type}-${index}`,
+      type,
+      color: settings.markerColor,
+      markerShape: settings.markerShape,
+      points: [startPoint],
+    };
+  }
 
   return {
     id: `${type}-${index}`,
     type,
-    label,
+    color: settings.arrowColor,
+    arrowDirection: settings.arrowDirection,
     points: [startPoint, endPoint],
   };
 }
@@ -158,6 +313,63 @@ function isSamePoint(start: Point, end: Point) {
   return start.x === end.x && start.y === end.y;
 }
 
+function renderMarkerSymbol(shape: MarkerShape, point: Point, color: string, fill: string) {
+  if (shape === "triangle") {
+    return (
+      <polygon
+        points={`${point.x},${point.y - 14} ${point.x - 12},${point.y + 10} ${point.x + 12},${point.y + 10}`}
+        fill={fill}
+        stroke={color}
+        strokeWidth={2.5}
+      />
+    );
+  }
+
+  if (shape === "square") {
+    return (
+      <rect
+        x={point.x - 11}
+        y={point.y - 11}
+        width={22}
+        height={22}
+        rx={3}
+        fill={fill}
+        stroke={color}
+        strokeWidth={2.5}
+      />
+    );
+  }
+
+  return <circle cx={point.x} cy={point.y} r={11} fill={fill} stroke={color} strokeWidth={2.5} />;
+}
+
+function OptionButton<T extends string>({
+  option,
+  active,
+  onClick,
+  children,
+}: {
+  option: OptionDefinition<T>;
+  active: boolean;
+  onClick: (value: T) => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onClick(option.value)}
+      aria-pressed={active}
+      className={`rounded-[14px] border px-3 py-2 text-sm font-semibold transition ${
+        active
+          ? "border-[#6e9879] bg-[#e4f1e7] text-[#173425]"
+          : "border-[#d0e0d3] bg-white text-[#365444] hover:border-[#aac3af] hover:bg-[#eff6f0]"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 function DrawingShape({
   object,
   isSelected,
@@ -169,6 +381,8 @@ function DrawingShape({
 }) {
   const points = object.points ?? [];
   const bounds = getObjectBounds(object);
+  const color = colorStyles[getObjectColor(object)];
+  const markerShape = getMarkerShape(object);
   const sharedProps = {
     onClick: (event: PointerEvent<SVGGElement>) => {
       event.stopPropagation();
@@ -185,54 +399,23 @@ function DrawingShape({
           y1={points[0].y}
           x2={points[1].x}
           y2={points[1].y}
-          stroke={isSelected ? "#0f3d6b" : "#215f9a"}
+          stroke={isSelected ? color.selectedStroke : color.stroke}
           strokeWidth={4}
           strokeLinecap="round"
         />
-        <text
-          x={bounds.midX}
-          y={bounds.minY - 18}
-          fill="#18486f"
-          fontSize="22"
-          textAnchor="middle"
-        >
-          {object.label}
-        </text>
       </g>
     );
   }
 
-  if (object.type === "marker" && points.length >= 2 && bounds) {
+  if (object.type === "marker" && points.length >= 1 && bounds) {
     return (
       <g {...sharedProps}>
-        <line
-          x1={points[0].x}
-          y1={points[0].y}
-          x2={points[1].x}
-          y2={points[1].y}
-          stroke={isSelected ? "rgba(255, 193, 7, 0.72)" : "rgba(255, 221, 87, 0.58)"}
-          strokeWidth={22}
-          strokeLinecap="round"
-        />
-        <line
-          x1={points[0].x}
-          y1={points[0].y}
-          x2={points[1].x}
-          y2={points[1].y}
-          stroke={isSelected ? "#9a7b00" : "#b99400"}
-          strokeWidth={3}
-          strokeLinecap="round"
-        />
-        <text
-          x={bounds.midX}
-          y={bounds.minY - 20}
-          fill="#8a6e00"
-          fontSize="22"
-          fontWeight="600"
-          textAnchor="middle"
-        >
-          {object.label}
-        </text>
+        {renderMarkerSymbol(
+          markerShape,
+          points[0],
+          isSelected ? color.selectedStroke : color.stroke,
+          isSelected ? color.selectedSoft : "#ffffff",
+        )}
       </g>
     );
   }
@@ -245,24 +428,14 @@ function DrawingShape({
           y1={points[0].y}
           x2={points[1].x}
           y2={points[1].y}
-          stroke={isSelected ? "#8a3d10" : "#c15c1d"}
+          stroke={isSelected ? color.selectedStroke : color.stroke}
           strokeWidth={5}
           strokeLinecap="round"
         />
         <polygon
           points={getArrowHeadPoints(points[0], points[1], 24)}
-          fill={isSelected ? "#8a3d10" : "#c15c1d"}
+          fill={isSelected ? color.selectedStroke : color.stroke}
         />
-        <text
-          x={bounds.midX}
-          y={bounds.minY - 16}
-          fill="#8a3d10"
-          fontSize="20"
-          fontWeight="600"
-          textAnchor="middle"
-        >
-          {object.label}
-        </text>
       </g>
     );
   }
@@ -273,6 +446,13 @@ function DrawingShape({
 export function DrawingEditor() {
   const [document, setDocument] = useState<DrawingDocument>(() => createSeedDrawing());
   const [tool, setTool] = useState<ToolMode>("select");
+  const [toolSettings, setToolSettings] = useState<ToolSettings>({
+    penColor: "black",
+    markerColor: "red",
+    markerShape: "circle",
+    arrowColor: "blue",
+    arrowDirection: "right",
+  });
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [draftStartPoint, setDraftStartPoint] = useState<Point | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -287,9 +467,13 @@ export function DrawingEditor() {
   const activeToolHint =
     tool === "select"
       ? "要素をクリックして選択"
-      : draftStartPoint
-        ? "次点をクリックして線を確定"
-        : "始点をクリックして線を書き始める";
+      : tool === "marker"
+        ? "置きたい場所を1回クリックしてマーカーを配置"
+      : tool === "arrow"
+        ? `始点を置いてから、${arrowDirectionLabels[toolSettings.arrowDirection]} 方向に長さを決めます`
+        : draftStartPoint
+          ? "次点をクリックして線を確定"
+          : "始点をクリックして線を書き始める";
   const validationErrors = validateDrawing(document);
   const scaledWidth = document.canvas.width * document.view.zoom;
   const scaledHeight = document.canvas.height * document.view.zoom;
@@ -302,6 +486,24 @@ export function DrawingEditor() {
   const renderedHeight = scaledHeight * fitScale;
   const visibleMinorGridPx = Math.max(document.canvas.grid * effectiveZoom, 0.5);
   const visibleMajorGridPx = Math.max(document.canvas.grid * 5 * effectiveZoom, 0.5);
+  const previewPoint =
+    tool === "arrow" && draftStartPoint && hoverPoint
+      ? constrainArrowPoint(draftStartPoint, hoverPoint, toolSettings.arrowDirection)
+      : hoverPoint;
+  const previewColor =
+    tool === "pen"
+      ? colorStyles[toolSettings.penColor]
+      : tool === "marker"
+        ? colorStyles[toolSettings.markerColor]
+        : colorStyles[toolSettings.arrowColor];
+  const selectedAppearance =
+    selectedObject?.type === "pen"
+      ? `${colorLabels[getObjectColor(selectedObject)]}`
+      : selectedObject?.type === "marker"
+        ? `${colorLabels[getObjectColor(selectedObject)]} / ${markerShapeLabels[getMarkerShape(selectedObject)]}`
+        : selectedObject?.type === "arrow"
+          ? `${colorLabels[getObjectColor(selectedObject)]} / ${arrowDirectionLabels[getArrowDirection(selectedObject)]}`
+          : "-";
   const gridBackgroundStyle = {
     backgroundColor: "#f7fbf7",
     backgroundImage: [
@@ -375,19 +577,47 @@ export function DrawingEditor() {
 
     const point = getCanvasPoint(event);
 
+    if (tool === "marker") {
+      setDocument((current) => {
+        const nextIndex = current.objects.filter((item) => item.type === tool).length + 1;
+        const nextObject = createObjectAt(tool, point, point, nextIndex, toolSettings);
+
+        return {
+          ...current,
+          metadata: {
+            ...current.metadata,
+            updatedAt: new Date().toISOString(),
+          },
+          objects: [...current.objects, nextObject],
+          view: {
+            ...current.view,
+            selectedIds: [nextObject.id],
+          },
+        };
+      });
+      setDraftStartPoint(null);
+      setIsDirty(true);
+      return;
+    }
+
     if (!draftStartPoint) {
       setDraftStartPoint(point);
       updateSelection([]);
       return;
     }
 
-    if (isSamePoint(draftStartPoint, point)) {
+    const finalizedPoint =
+      tool === "arrow"
+        ? constrainArrowPoint(draftStartPoint, point, toolSettings.arrowDirection)
+        : point;
+
+    if (isSamePoint(draftStartPoint, finalizedPoint)) {
       return;
     }
 
     setDocument((current) => {
       const nextIndex = current.objects.filter((item) => item.type === tool).length + 1;
-      const nextObject = createObjectAt(tool, draftStartPoint, point, nextIndex);
+      const nextObject = createObjectAt(tool, draftStartPoint, finalizedPoint, nextIndex, toolSettings);
 
       return {
         ...current,
@@ -475,40 +705,178 @@ export function DrawingEditor() {
           </div>
         </header>
 
-        <section className="grid min-h-0 gap-3 xl:grid-cols-[180px_minmax(0,1fr)_280px]">
-          <aside className="flex min-h-0 flex-col rounded-[24px] border border-[#b8d0bd] bg-[#f7fbf7]/90 p-3 shadow-[0_10px_30px_rgba(59,94,72,0.08)]">
-            <div className="mb-3 text-sm font-semibold text-[#173425]">ツール</div>
-            <p className="mb-3 rounded-[16px] bg-white px-3 py-2 text-xs leading-5 text-[#4d6a5a]">
-              線ツールは「1回目で始点、2回目で次点」を選ぶと線が確定します。
-            </p>
-            <div className="flex-1 space-y-2 overflow-auto">
-              {tools.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => {
-                    setTool(item.value);
-                    setDraftStartPoint(null);
-                  }}
-                  aria-pressed={tool === item.value}
-                  className={`w-full rounded-[18px] border px-3 py-3 text-left text-sm font-semibold transition ${
-                    tool === item.value
-                      ? "border-[#6e9879] bg-[#e4f1e7] text-[#173425]"
-                      : "border-[#d0e0d3] bg-white text-[#365444] hover:border-[#aac3af] hover:bg-[#eff6f0]"
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
+        <section className="grid min-h-0 gap-3 xl:grid-cols-[auto_minmax(0,1fr)_280px]">
+          <aside className="group/leftpanel relative flex min-h-0 flex-col overflow-hidden rounded-[24px] border border-[#b8d0bd] bg-[#f7fbf7]/90 p-3 shadow-[0_10px_30px_rgba(59,94,72,0.08)] transition-[width] duration-200 ease-out xl:w-[76px] xl:hover:w-[220px] xl:focus-within:w-[220px]">
+            <div className="pointer-events-none absolute inset-y-0 left-0 hidden w-[76px] items-center justify-center xl:flex xl:transition-opacity xl:duration-200 group-hover/leftpanel:opacity-0 group-focus-within/leftpanel:opacity-0">
+              <span
+                className="rounded-full border border-[#c9d9cd] bg-white px-2 py-3 text-xs font-semibold tracking-[0.2em] text-[#5f816b]"
+                style={{ writingMode: "vertical-rl" }}
+              >
+                TOOLS
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={handleDeleteSelected}
-              className="mt-3 rounded-[18px] border border-[#d8c9c9] bg-[#fff8f8] px-3 py-3 text-sm font-semibold text-[#7a4e4e] disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={!selectedObject}
-            >
-              選択中を削除
-            </button>
+
+            <div className="flex min-h-0 flex-1 flex-col xl:opacity-0 xl:pointer-events-none xl:translate-x-[-12px] xl:transition-all xl:duration-200 group-hover/leftpanel:pointer-events-auto group-hover/leftpanel:translate-x-0 group-hover/leftpanel:opacity-100 group-focus-within/leftpanel:pointer-events-auto group-focus-within/leftpanel:translate-x-0 group-focus-within/leftpanel:opacity-100">
+              <div className="mb-3 text-sm font-semibold text-[#173425]">ツール</div>
+              <p className="mb-3 rounded-[16px] bg-white px-3 py-2 text-xs leading-5 text-[#4d6a5a]">
+                ペンと矢印は2点指定、マーカーは1回クリックで配置します。
+              </p>
+              <div className="flex-1 space-y-2 overflow-auto">
+                {tools.map((item) => (
+                  <div key={item.value} className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTool(item.value);
+                        setDraftStartPoint(null);
+                      }}
+                      aria-pressed={tool === item.value}
+                      className={`w-full rounded-[18px] border px-3 py-3 text-left text-sm font-semibold transition ${
+                        tool === item.value
+                          ? "border-[#6e9879] bg-[#e4f1e7] text-[#173425]"
+                          : "border-[#d0e0d3] bg-white text-[#365444] hover:border-[#aac3af] hover:bg-[#eff6f0]"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+
+                    {tool === item.value && item.value === "pen" ? (
+                      <div className="rounded-[18px] border border-[#d5e3d8] bg-[#fbfdfb] p-3">
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
+                          色
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          {colorOptions.map((option) => (
+                            <OptionButton
+                              key={option.value}
+                              option={option}
+                              active={toolSettings.penColor === option.value}
+                              onClick={(value) =>
+                                setToolSettings((current) => ({ ...current, penColor: value }))
+                              }
+                            >
+                              <span className="flex items-center gap-2">
+                                <span
+                                  className={`h-3 w-3 rounded-full ${colorButtonStyles[option.value]}`}
+                                />
+                                {option.label}
+                              </span>
+                            </OptionButton>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {tool === item.value && item.value === "marker" ? (
+                      <div className="space-y-3 rounded-[18px] border border-[#d5e3d8] bg-[#fbfdfb] p-3">
+                        <div>
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
+                            色
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {colorOptions.map((option) => (
+                              <OptionButton
+                                key={option.value}
+                                option={option}
+                                active={toolSettings.markerColor === option.value}
+                                onClick={(value) =>
+                                  setToolSettings((current) => ({ ...current, markerColor: value }))
+                                }
+                              >
+                                <span className="flex items-center gap-2">
+                                  <span
+                                    className={`h-3 w-3 rounded-full ${colorButtonStyles[option.value]}`}
+                                  />
+                                  {option.label}
+                                </span>
+                              </OptionButton>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
+                            形状
+                          </p>
+                          <div className="grid grid-cols-3 gap-2">
+                            {markerShapeOptions.map((option) => (
+                              <OptionButton
+                                key={option.value}
+                                option={option}
+                                active={toolSettings.markerShape === option.value}
+                                onClick={(value) =>
+                                  setToolSettings((current) => ({ ...current, markerShape: value }))
+                                }
+                              >
+                                {option.label}
+                              </OptionButton>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {tool === item.value && item.value === "arrow" ? (
+                      <div className="space-y-3 rounded-[18px] border border-[#d5e3d8] bg-[#fbfdfb] p-3">
+                        <div>
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
+                            色
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {colorOptions.map((option) => (
+                              <OptionButton
+                                key={option.value}
+                                option={option}
+                                active={toolSettings.arrowColor === option.value}
+                                onClick={(value) =>
+                                  setToolSettings((current) => ({ ...current, arrowColor: value }))
+                                }
+                              >
+                                <span className="flex items-center gap-2">
+                                  <span
+                                    className={`h-3 w-3 rounded-full ${colorButtonStyles[option.value]}`}
+                                  />
+                                  {option.label}
+                                </span>
+                              </OptionButton>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
+                            向き
+                          </p>
+                          <div className="grid grid-cols-4 gap-2">
+                            {arrowDirectionOptions.map((option) => (
+                              <OptionButton
+                                key={option.value}
+                                option={option}
+                                active={toolSettings.arrowDirection === option.value}
+                                onClick={(value) =>
+                                  setToolSettings((current) => ({
+                                    ...current,
+                                    arrowDirection: value,
+                                  }))
+                                }
+                              >
+                                {option.label}
+                              </OptionButton>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                className="mt-3 rounded-[18px] border border-[#d8c9c9] bg-[#fff8f8] px-3 py-3 text-sm font-semibold text-[#7a4e4e] disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!selectedObject}
+              >
+                選択中を削除
+              </button>
+            </div>
           </aside>
 
           <section className="flex min-h-0 flex-col rounded-[24px] border border-[#b8d0bd] bg-[#edf5ee] p-3 shadow-[0_10px_30px_rgba(59,94,72,0.08)]">
@@ -549,59 +917,47 @@ export function DrawingEditor() {
                     ))}
                   </g>
 
-                  {tool !== "select" && draftStartPoint && hoverPoint ? (
+                  {tool === "marker" && hoverPoint ? (
+                    <g className="pointer-events-none opacity-70">
+                      {renderMarkerSymbol(
+                        toolSettings.markerShape,
+                        hoverPoint,
+                        previewColor.stroke,
+                        "#ffffff",
+                      )}
+                    </g>
+                  ) : null}
+
+                  {tool !== "select" && tool !== "marker" && draftStartPoint && previewPoint ? (
                     <g className="pointer-events-none">
                       {tool === "pen" ? (
                         <line
                           x1={draftStartPoint.x}
                           y1={draftStartPoint.y}
-                          x2={hoverPoint.x}
-                          y2={hoverPoint.y}
-                          stroke="#215f9a"
+                          x2={previewPoint.x}
+                          y2={previewPoint.y}
+                          stroke={previewColor.stroke}
                           strokeWidth={4}
                           strokeLinecap="round"
                           opacity="0.45"
                         />
-                      ) : null}
-                      {tool === "marker" ? (
-                        <>
-                          <line
-                            x1={draftStartPoint.x}
-                            y1={draftStartPoint.y}
-                            x2={hoverPoint.x}
-                            y2={hoverPoint.y}
-                            stroke="rgba(255, 221, 87, 0.42)"
-                            strokeWidth={22}
-                            strokeLinecap="round"
-                          />
-                          <line
-                            x1={draftStartPoint.x}
-                            y1={draftStartPoint.y}
-                            x2={hoverPoint.x}
-                            y2={hoverPoint.y}
-                            stroke="#b99400"
-                            strokeWidth={3}
-                            strokeLinecap="round"
-                            opacity="0.45"
-                          />
-                        </>
                       ) : null}
                       {tool === "arrow" ? (
                         <>
                           <line
                             x1={draftStartPoint.x}
                             y1={draftStartPoint.y}
-                            x2={hoverPoint.x}
-                            y2={hoverPoint.y}
-                            stroke="#c15c1d"
+                            x2={previewPoint.x}
+                            y2={previewPoint.y}
+                            stroke={previewColor.stroke}
                             strokeWidth={5}
                             strokeLinecap="round"
                             opacity="0.45"
                           />
-                          {!isSamePoint(draftStartPoint, hoverPoint) ? (
+                          {!isSamePoint(draftStartPoint, previewPoint) ? (
                             <polygon
-                              points={getArrowHeadPoints(draftStartPoint, hoverPoint, 24)}
-                              fill="#c15c1d"
+                              points={getArrowHeadPoints(draftStartPoint, previewPoint, 24)}
+                              fill={previewColor.stroke}
                               opacity="0.45"
                             />
                           ) : null}
@@ -658,8 +1014,8 @@ export function DrawingEditor() {
                     </p>
                   </div>
                   <div className="rounded-2xl bg-white px-4 py-3">
-                    <p className="text-xs uppercase tracking-[0.2em] text-[#6b8b76]">ラベル</p>
-                    <p className="mt-1 font-semibold text-[#1f3c2d]">{selectedObject.label ?? "-"}</p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-[#6b8b76]">見た目</p>
+                    <p className="mt-1 font-semibold text-[#1f3c2d]">{selectedAppearance}</p>
                   </div>
                   <div className="rounded-2xl bg-white px-4 py-3">
                     <p className="text-xs uppercase tracking-[0.2em] text-[#6b8b76]">始点</p>
@@ -700,7 +1056,9 @@ export function DrawingEditor() {
               <span className="rounded-full bg-[#eef6ef] px-3 py-1 font-semibold text-[#2f5a42]">
                 objects {document.objects.length}
               </span>
-              <span className="rounded-full bg-[#eef6ef] px-3 py-1 font-semibold text-[#2f5a42]">{isDirty ? "edited" : "clean"}</span>
+              <span className="rounded-full bg-[#eef6ef] px-3 py-1 font-semibold text-[#2f5a42]">
+                {isDirty ? "edited" : "clean"}
+              </span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
