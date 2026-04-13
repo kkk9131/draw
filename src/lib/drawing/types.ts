@@ -1,4 +1,4 @@
-export type DrawingObjectType = "wall" | "scaffold-unit" | "dimension" | "note";
+export type DrawingObjectType = "pen" | "marker" | "arrow";
 
 export type Point = {
   x: number;
