@@ -1,0 +1,22 @@
+{
+  "metadata": {
+    "version": 1,
+    "name": "サンプル図面",
+    "createdAt": "2026-04-13T16:58:54.102Z",
+    "updatedAt": "2026-04-13T16:58:54.102Z"
+  },
+  "canvas": {
+    "width": 1600,
+    "height": 900,
+    "grid": 10
+  },
+  "objects": [],
+  "view": {
+    "zoom": 1,
+    "pan": {
+      "x": 0,
+      "y": 0
+    },
+    "selectedIds": []
+  }
+}

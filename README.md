@@ -1,36 +1,67 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# draw
 
-## Getting Started
+住宅足場の仮設計画図を、手書きから半自動化へ進めるための作図エディタです。
 
-First, run the development server:
+今の段階では、案件管理ではなく「図面を描くこと」に集中したセットアップになっています。
+
+## アーキテクチャ
+
+```text
+Browser UI (Next.js)
+        |
+        +----> Application Layer
+        |        - drawing flow
+CLI (Bun) ------+ - validation
+                 - export control
+                         |
+                         v
+                 Drawing JSON (*.draw.json)
+```
+
+## セットアップ済みのもの
+
+- `Next.js 16` + `TypeScript` + `Tailwind CSS`
+- `Bun` ベースの開発実行
+- 作図用の CLI 雛形
+- 図面 JSON の基本モデル
+- `docs/` の設計資料
+
+## 開発を始める
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
+bun install
+```
+
+```bash
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+ブラウザで [http://localhost:3000](http://localhost:3000) を開くと初期画面が表示されます。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## CLI
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+bun run draw:new -- --name "新規図面"
+bun run draw:list
+bun run draw:validate -- --file drawings/sample.draw.json
+```
 
-## Learn More
+## 主なディレクトリ
 
-To learn more about Next.js, take a look at the following resources:
+- `src/app`
+  - Next.js の画面
+- `src/cli`
+  - CLI コマンドの入口
+- `src/lib/drawing`
+  - 図面データの型と初期データ
+- `drawings`
+  - 作成した図面 JSON の保存先
+- `exports`
+  - 出力ファイルの置き場
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 次にやること
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+1. 作図キャンバスを置く
+2. 壁や足場ユニットのオブジェクトを定義する
+3. UI 上で配置と寸法編集をできるようにする
+4. PDF/画像出力を本実装する

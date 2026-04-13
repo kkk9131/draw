@@ -20,6 +20,9 @@
 # production
 /build
 
+# local drawing exports
+/exports/*.export.json
+
 # misc
 .DS_Store
 *.pem
