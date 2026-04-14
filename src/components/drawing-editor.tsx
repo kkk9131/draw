@@ -332,6 +332,10 @@ function isSamePoint(start: Point, end: Point) {
   return start.x === end.x && start.y === end.y;
 }
 
+function hasPoint(points: Point[], target: Point) {
+  return points.some((point) => isSamePoint(point, target));
+}
+
 function isEditableTarget(target: EventTarget | null) {
   return (
     target instanceof HTMLInputElement ||
@@ -506,9 +510,11 @@ export function DrawingEditor() {
   const [orthogonalMode, setOrthogonalMode] = useState(true);
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [draftStartPoint, setDraftStartPoint] = useState<Point | null>(null);
+  const [draftPenPoints, setDraftPenPoints] = useState<Point[]>([]);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
+  const draftPenLastPoint = draftPenPoints[draftPenPoints.length - 1] ?? null;
 
   const selectedIds = document.view.selectedIds;
   const isDirty = undoHistory.length > 0;
@@ -521,12 +527,12 @@ export function DrawingEditor() {
       ? "要素をクリックして選択。Deleteで削除、Escで1つ戻る"
       : tool === "marker"
         ? "置きたい場所を1回クリックしてマーカーを配置。Escで1つ戻る"
-      : tool === "arrow"
-        ? draftStartPoint
-          ? "Escで今回の矢印を中止"
-          : `始点を置いてから、${arrowDirectionLabels[toolSettings.arrowDirection]} 方向に長さを決めます`
-        : draftStartPoint
-          ? `${orthogonalMode ? "水平・垂直固定" : "自由移動"}でプレビュー中。次点をクリックして線を確定`
+        : tool === "arrow"
+          ? draftStartPoint
+            ? "Escで今回の矢印を中止"
+            : `始点を置いてから、${arrowDirectionLabels[toolSettings.arrowDirection]} 方向に長さを決めます`
+        : draftPenPoints.length > 0
+          ? `クリックで頂点追加。Enter で終了、既存頂点クリックで閉じて終了、Escで中止。現在 ${orthogonalMode ? "直角mode" : "自由mode"}`
           : `始点をクリックして線を書き始める。現在は${orthogonalMode ? "直角mode" : "自由mode"}`;
   const validationErrors = validateDrawing(document);
   const scaledWidth = document.canvas.width * document.view.zoom;
@@ -543,9 +549,15 @@ export function DrawingEditor() {
   const previewPoint =
     tool === "arrow" && draftStartPoint && hoverPoint
       ? constrainArrowPoint(draftStartPoint, hoverPoint, toolSettings.arrowDirection)
-      : tool === "pen" && draftStartPoint && hoverPoint && orthogonalMode
-        ? constrainOrthogonalPoint(draftStartPoint, hoverPoint)
-      : hoverPoint;
+      : tool === "pen" && draftPenLastPoint && hoverPoint && orthogonalMode
+        ? constrainOrthogonalPoint(draftPenLastPoint, hoverPoint)
+        : hoverPoint;
+  const draftPenPreviewPoints =
+    tool === "pen" && draftPenPoints.length > 0
+      ? previewPoint && draftPenLastPoint && !isSamePoint(draftPenLastPoint, previewPoint)
+        ? [...draftPenPoints, previewPoint]
+        : draftPenPoints
+      : [];
   const previewColor =
     tool === "pen"
       ? colorStyles[toolSettings.penColor]
@@ -610,6 +622,46 @@ export function DrawingEditor() {
     }));
   }
 
+  const resetDraftState = useCallback(() => {
+    setDraftStartPoint(null);
+    setDraftPenPoints([]);
+  }, []);
+
+  const finalizePenDraft = useCallback(
+    (points: Point[]) => {
+      if (points.length < 2) {
+        resetDraftState();
+        return;
+      }
+
+      setUndoHistory((current) => [...current, document]);
+      setDocument((current) => {
+        const nextIndex = current.objects.filter((item) => item.type === "pen").length + 1;
+        const nextObject: DrawingObject = {
+          id: `pen-${nextIndex}`,
+          type: "pen",
+          color: toolSettings.penColor,
+          points,
+        };
+
+        return {
+          ...current,
+          metadata: {
+            ...current.metadata,
+            updatedAt: new Date().toISOString(),
+          },
+          objects: [...current.objects, nextObject],
+          view: {
+            ...current.view,
+            selectedIds: [nextObject.id],
+          },
+        };
+      });
+      resetDraftState();
+    },
+    [document, resetDraftState, toolSettings.penColor],
+  );
+
   function getCanvasPoint(event: PointerEvent<SVGSVGElement>) {
     const bounds = event.currentTarget.getBoundingClientRect();
     const logicalPoint = {
@@ -627,7 +679,7 @@ export function DrawingEditor() {
   function handleCanvasClick(event: PointerEvent<SVGSVGElement>) {
     if (tool === "select") {
       updateSelection([]);
-      setDraftStartPoint(null);
+      resetDraftState();
       return;
     }
 
@@ -652,7 +704,41 @@ export function DrawingEditor() {
           },
         };
       });
-      setDraftStartPoint(null);
+      resetDraftState();
+      return;
+    }
+
+    if (tool === "pen") {
+      if (draftPenPoints.length === 0) {
+        setDraftPenPoints([point]);
+        setDraftStartPoint(point);
+        updateSelection([]);
+        return;
+      }
+
+      if (hasPoint(draftPenPoints, point)) {
+        if (draftPenPoints.length >= 2) {
+          const lastPoint = draftPenPoints[draftPenPoints.length - 1];
+
+          if (isSamePoint(lastPoint, point)) {
+            finalizePenDraft(draftPenPoints);
+            return;
+          }
+
+          finalizePenDraft([...draftPenPoints, point]);
+        }
+        return;
+      }
+
+      const lastPoint = draftPenPoints[draftPenPoints.length - 1];
+      const nextPoint = orthogonalMode ? constrainOrthogonalPoint(lastPoint, point) : point;
+
+      if (isSamePoint(lastPoint, nextPoint)) {
+        return;
+      }
+
+      setDraftPenPoints((current) => [...current, nextPoint]);
+      setDraftStartPoint(draftPenPoints[0] ?? point);
       return;
     }
 
@@ -691,7 +777,7 @@ export function DrawingEditor() {
         },
         };
       });
-    setDraftStartPoint(null);
+    resetDraftState();
   }
 
   function handleZoom(nextZoom: number) {
@@ -728,8 +814,8 @@ export function DrawingEditor() {
         selectedIds: current.view.selectedIds.filter((id) => !deletableIdSet.has(id)),
       },
     }));
-    setDraftStartPoint(null);
-  }, [document, selectedIds]);
+    resetDraftState();
+  }, [document, resetDraftState, selectedIds]);
 
   const handleUndo = useCallback(() => {
     if (undoHistory.length === 0) {
@@ -740,9 +826,9 @@ export function DrawingEditor() {
 
     setDocument(previousDocument);
     setUndoHistory((current) => current.slice(0, -1));
-    setDraftStartPoint(null);
+    resetDraftState();
     setHoverPoint(null);
-  }, [undoHistory]);
+  }, [resetDraftState, undoHistory]);
 
   useEffect(() => {
     function handleWindowKeyDown(event: KeyboardEvent) {
@@ -751,9 +837,9 @@ export function DrawingEditor() {
       }
 
       if (event.key === "Escape") {
-        if (draftStartPoint) {
+        if (draftStartPoint || draftPenPoints.length > 0) {
           event.preventDefault();
-          setDraftStartPoint(null);
+          resetDraftState();
           return;
         }
 
@@ -763,6 +849,16 @@ export function DrawingEditor() {
 
         event.preventDefault();
         handleUndo();
+        return;
+      }
+
+      if (event.key === "Enter") {
+        if (tool !== "pen" || draftPenPoints.length < 2) {
+          return;
+        }
+
+        event.preventDefault();
+        finalizePenDraft(draftPenPoints);
         return;
       }
 
@@ -781,7 +877,17 @@ export function DrawingEditor() {
     window.addEventListener("keydown", handleWindowKeyDown);
 
     return () => window.removeEventListener("keydown", handleWindowKeyDown);
-  }, [draftStartPoint, handleDeleteSelected, handleUndo, selectedIds, tool, undoHistory.length]);
+  }, [
+    draftPenPoints,
+    draftStartPoint,
+    finalizePenDraft,
+    handleDeleteSelected,
+    handleUndo,
+    resetDraftState,
+    selectedIds,
+    tool,
+    undoHistory.length,
+  ]);
 
   return (
     <main className="h-screen overflow-hidden bg-[#dfeadf] p-3 text-[#20362a]">
@@ -847,7 +953,7 @@ export function DrawingEditor() {
             <div className="flex min-h-0 flex-1 flex-col xl:opacity-0 xl:pointer-events-none xl:translate-x-[-12px] xl:transition-all xl:duration-200 group-hover/leftpanel:pointer-events-auto group-hover/leftpanel:translate-x-0 group-hover/leftpanel:opacity-100 group-focus-within/leftpanel:pointer-events-auto group-focus-within/leftpanel:translate-x-0 group-focus-within/leftpanel:opacity-100">
               <div className="mb-3 text-sm font-semibold text-[#173425]">ツール</div>
               <p className="mb-3 rounded-[16px] bg-white px-3 py-2 text-xs leading-5 text-[#4d6a5a]">
-                ペンと矢印は2点指定、マーカーは1回クリックで配置します。直角modeの切り替えはヘッダーにあります。
+                ペンはクリックごとに頂点をつないで連続描画できます。Enter で終了、既存頂点クリックで閉じて終了します。矢印は2点指定、マーカーは1回クリックで配置します。
               </p>
               <div className="flex-1 space-y-2 overflow-auto">
                 {tools.map((item) => (
@@ -856,7 +962,7 @@ export function DrawingEditor() {
                       type="button"
                       onClick={() => {
                         setTool(item.value);
-                        setDraftStartPoint(null);
+                        resetDraftState();
                       }}
                       aria-pressed={tool === item.value}
                       className={`w-full rounded-[18px] border px-3 py-3 text-left text-sm font-semibold transition ${
@@ -1051,40 +1157,78 @@ export function DrawingEditor() {
                     </g>
                   ) : null}
 
-                  {tool !== "select" && tool !== "marker" && draftStartPoint && previewPoint ? (
-                    <g className="pointer-events-none">
-                      {tool === "pen" ? (
-                        <line
-                          x1={draftStartPoint.x}
-                          y1={draftStartPoint.y}
-                          x2={previewPoint.x}
-                          y2={previewPoint.y}
+                  {tool === "pen" && draftPenPoints.length > 0 ? (
+                    <>
+                      <g className="pointer-events-none">
+                        <polyline
+                          points={draftPenPreviewPoints.map((point) => `${point.x},${point.y}`).join(" ")}
                           stroke={previewColor.stroke}
                           strokeWidth={4}
                           strokeLinecap="round"
+                          strokeLinejoin="round"
+                          fill="none"
                           opacity="0.45"
                         />
-                      ) : null}
-                      {tool === "arrow" ? (
-                        <>
-                          <line
-                            x1={draftStartPoint.x}
-                            y1={draftStartPoint.y}
-                            x2={previewPoint.x}
-                            y2={previewPoint.y}
-                            stroke={previewColor.stroke}
-                            strokeWidth={5}
-                            strokeLinecap="round"
-                            opacity="0.45"
-                          />
-                          {!isSamePoint(draftStartPoint, previewPoint) ? (
-                            <polygon
-                              points={getArrowHeadPoints(draftStartPoint, previewPoint, 24)}
-                              fill={previewColor.stroke}
-                              opacity="0.45"
+                      </g>
+                      <g>
+                        {draftPenPoints.map((point, index) => (
+                          <g
+                            key={`${point.x}-${point.y}-${index}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (draftPenPoints.length >= 2) {
+                                const lastPoint = draftPenPoints[draftPenPoints.length - 1];
+
+                                if (isSamePoint(lastPoint, point)) {
+                                  finalizePenDraft(draftPenPoints);
+                                  return;
+                                }
+
+                                finalizePenDraft([...draftPenPoints, point]);
+                              }
+                            }}
+                            className={draftPenPoints.length >= 2 ? "cursor-pointer" : ""}
+                          >
+                            <circle
+                              cx={point.x}
+                              cy={point.y}
+                              r="12"
+                              fill="#ffffff"
+                              stroke={previewColor.stroke}
+                              strokeWidth="2.5"
+                              opacity="0.95"
                             />
-                          ) : null}
-                        </>
+                            <circle
+                              cx={point.x}
+                              cy={point.y}
+                              r="4.5"
+                              fill={previewColor.stroke}
+                              opacity="0.85"
+                            />
+                          </g>
+                        ))}
+                      </g>
+                    </>
+                  ) : null}
+
+                  {tool === "arrow" && draftStartPoint && previewPoint ? (
+                    <g className="pointer-events-none">
+                      <line
+                        x1={draftStartPoint.x}
+                        y1={draftStartPoint.y}
+                        x2={previewPoint.x}
+                        y2={previewPoint.y}
+                        stroke={previewColor.stroke}
+                        strokeWidth={5}
+                        strokeLinecap="round"
+                        opacity="0.45"
+                      />
+                      {!isSamePoint(draftStartPoint, previewPoint) ? (
+                        <polygon
+                          points={getArrowHeadPoints(draftStartPoint, previewPoint, 24)}
+                          fill={previewColor.stroke}
+                          opacity="0.45"
+                        />
                       ) : null}
                       <circle
                         cx={draftStartPoint.x}
