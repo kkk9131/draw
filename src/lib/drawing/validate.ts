@@ -2,6 +2,9 @@ import type { DrawingDocument } from "@/lib/drawing/types";
 
 export function validateDrawing(document: DrawingDocument): string[] {
   const errors: string[] = [];
+  const allowedColors = new Set(["black", "red", "blue", "green"]);
+  const allowedMarkerShapes = new Set(["circle", "triangle", "square"]);
+  const allowedArrowDirections = new Set(["up", "down", "left", "right"]);
 
   if (!document.metadata?.name) {
     errors.push("metadata.name is required");
@@ -22,6 +25,20 @@ export function validateDrawing(document: DrawingDocument): string[] {
   if (!Array.isArray(document.objects)) {
     errors.push("objects must be an array");
   }
+
+  document.objects?.forEach((object, index) => {
+    if (object.color && !allowedColors.has(object.color)) {
+      errors.push(`objects[${index}].color is invalid`);
+    }
+
+    if (object.markerShape && !allowedMarkerShapes.has(object.markerShape)) {
+      errors.push(`objects[${index}].markerShape is invalid`);
+    }
+
+    if (object.arrowDirection && !allowedArrowDirections.has(object.arrowDirection)) {
+      errors.push(`objects[${index}].arrowDirection is invalid`);
+    }
+  });
 
   if (!document.view || typeof document.view.zoom !== "number") {
     errors.push("view.zoom is required");
