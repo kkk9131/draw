@@ -233,6 +233,17 @@ function constrainArrowPoint(startPoint: Point, endPoint: Point, direction: Arro
   return { x: startPoint.x + distance, y: startPoint.y };
 }
 
+function constrainOrthogonalPoint(startPoint: Point, endPoint: Point): Point {
+  const deltaX = Math.abs(endPoint.x - startPoint.x);
+  const deltaY = Math.abs(endPoint.y - startPoint.y);
+
+  if (deltaX >= deltaY) {
+    return { x: endPoint.x, y: startPoint.y };
+  }
+
+  return { x: startPoint.x, y: endPoint.y };
+}
+
 function createObjectAt(
   type: DrawingObjectType,
   startPoint: Point,
@@ -274,6 +285,14 @@ function formatPoint(point?: Point) {
   }
 
   return `${Math.round(point.x)}, ${Math.round(point.y)}`;
+}
+
+function getLastPoint(points?: Point[]) {
+  if (!points || points.length === 0) {
+    return undefined;
+  }
+
+  return points[points.length - 1];
 }
 
 function getObjectBounds(object: DrawingObject) {
@@ -407,23 +426,21 @@ function DrawingShape({
   if (object.type === "pen" && points.length >= 2 && bounds) {
     return (
       <g {...sharedProps}>
-        <line
-          x1={points[0].x}
-          y1={points[0].y}
-          x2={points[1].x}
-          y2={points[1].y}
+        <polyline
+          points={points.map((point) => `${point.x},${point.y}`).join(" ")}
           stroke="transparent"
           strokeWidth={18}
           strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
         />
-        <line
-          x1={points[0].x}
-          y1={points[0].y}
-          x2={points[1].x}
-          y2={points[1].y}
+        <polyline
+          points={points.map((point) => `${point.x},${point.y}`).join(" ")}
           stroke={isSelected ? color.selectedStroke : color.stroke}
           strokeWidth={4}
           strokeLinecap="round"
+          strokeLinejoin="round"
+          fill="none"
         />
       </g>
     );
@@ -486,6 +503,7 @@ export function DrawingEditor() {
     arrowColor: "blue",
     arrowDirection: "right",
   });
+  const [orthogonalMode, setOrthogonalMode] = useState(true);
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [draftStartPoint, setDraftStartPoint] = useState<Point | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -508,8 +526,8 @@ export function DrawingEditor() {
           ? "Escで今回の矢印を中止"
           : `始点を置いてから、${arrowDirectionLabels[toolSettings.arrowDirection]} 方向に長さを決めます`
         : draftStartPoint
-          ? "次点をクリックして線を確定。Escで中止"
-          : "始点をクリックして線を書き始める。Escで1つ戻る";
+          ? `${orthogonalMode ? "水平・垂直固定" : "自由移動"}でプレビュー中。次点をクリックして線を確定`
+          : `始点をクリックして線を書き始める。現在は${orthogonalMode ? "直角mode" : "自由mode"}`;
   const validationErrors = validateDrawing(document);
   const scaledWidth = document.canvas.width * document.view.zoom;
   const scaledHeight = document.canvas.height * document.view.zoom;
@@ -525,6 +543,8 @@ export function DrawingEditor() {
   const previewPoint =
     tool === "arrow" && draftStartPoint && hoverPoint
       ? constrainArrowPoint(draftStartPoint, hoverPoint, toolSettings.arrowDirection)
+      : tool === "pen" && draftStartPoint && hoverPoint && orthogonalMode
+        ? constrainOrthogonalPoint(draftStartPoint, hoverPoint)
       : hoverPoint;
   const previewColor =
     tool === "pen"
@@ -645,6 +665,8 @@ export function DrawingEditor() {
     const finalizedPoint =
       tool === "arrow"
         ? constrainArrowPoint(draftStartPoint, point, toolSettings.arrowDirection)
+        : tool === "pen" && orthogonalMode
+          ? constrainOrthogonalPoint(draftStartPoint, point)
         : point;
 
     if (isSamePoint(draftStartPoint, finalizedPoint)) {
@@ -775,6 +797,17 @@ export function DrawingEditor() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setOrthogonalMode((current) => !current)}
+              className={`rounded-full border px-3 py-2 text-sm font-semibold ${
+                orthogonalMode
+                  ? "border-[#87a98f] bg-[#e4f1e7] text-[#1f5c43]"
+                  : "border-[#c0d5c5] bg-white text-[#2f5a42] hover:bg-[#eff6f0]"
+              }`}
+            >
+              直角mode {orthogonalMode ? "on" : "off"}
+            </button>
+            <button
+              type="button"
               onClick={() => setSnapEnabled((current) => !current)}
               className="rounded-full border border-[#c0d5c5] bg-white px-3 py-2 text-sm font-semibold text-[#2f5a42] hover:bg-[#eff6f0]"
             >
@@ -814,7 +847,7 @@ export function DrawingEditor() {
             <div className="flex min-h-0 flex-1 flex-col xl:opacity-0 xl:pointer-events-none xl:translate-x-[-12px] xl:transition-all xl:duration-200 group-hover/leftpanel:pointer-events-auto group-hover/leftpanel:translate-x-0 group-hover/leftpanel:opacity-100 group-focus-within/leftpanel:pointer-events-auto group-focus-within/leftpanel:translate-x-0 group-focus-within/leftpanel:opacity-100">
               <div className="mb-3 text-sm font-semibold text-[#173425]">ツール</div>
               <p className="mb-3 rounded-[16px] bg-white px-3 py-2 text-xs leading-5 text-[#4d6a5a]">
-                ペンと矢印は2点指定、マーカーは1回クリックで配置します。
+                ペンと矢印は2点指定、マーカーは1回クリックで配置します。直角modeの切り替えはヘッダーにあります。
               </p>
               <div className="flex-1 space-y-2 overflow-auto">
                 {tools.map((item) => (
@@ -837,27 +870,29 @@ export function DrawingEditor() {
 
                     {tool === item.value && item.value === "pen" ? (
                       <div className="rounded-[18px] border border-[#d5e3d8] bg-[#fbfdfb] p-3">
-                        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
-                          色
-                        </p>
-                        <div className="grid grid-cols-2 gap-2">
-                          {colorOptions.map((option) => (
-                            <OptionButton
-                              key={option.value}
-                              option={option}
-                              active={toolSettings.penColor === option.value}
-                              onClick={(value) =>
-                                setToolSettings((current) => ({ ...current, penColor: value }))
-                              }
-                            >
-                              <span className="flex items-center gap-2">
-                                <span
-                                  className={`h-3 w-3 rounded-full ${colorButtonStyles[option.value]}`}
-                                />
-                                {option.label}
-                              </span>
-                            </OptionButton>
-                          ))}
+                        <div>
+                          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#6b8b76]">
+                            色
+                          </p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {colorOptions.map((option) => (
+                              <OptionButton
+                                key={option.value}
+                                option={option}
+                                active={toolSettings.penColor === option.value}
+                                onClick={(value) =>
+                                  setToolSettings((current) => ({ ...current, penColor: value }))
+                                }
+                              >
+                                <span className="flex items-center gap-2">
+                                  <span
+                                    className={`h-3 w-3 rounded-full ${colorButtonStyles[option.value]}`}
+                                  />
+                                  {option.label}
+                                </span>
+                              </OptionButton>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     ) : null}
@@ -1114,7 +1149,7 @@ export function DrawingEditor() {
                   <div className="rounded-2xl bg-white px-4 py-3">
                     <p className="text-xs uppercase tracking-[0.2em] text-[#6b8b76]">終点/補足</p>
                     <p className="mt-1 font-semibold text-[#1f3c2d]">
-                      {formatPoint(selectedObject.points?.[1] ?? selectedObject.points?.[0])}
+                      {formatPoint(getLastPoint(selectedObject.points))}
                     </p>
                   </div>
                 </div>
