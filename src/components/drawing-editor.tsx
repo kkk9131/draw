@@ -1,6 +1,6 @@
 "use client";
 
-import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { createDefaultDrawing } from "@/lib/drawing/default-drawing";
 import type {
@@ -313,6 +313,15 @@ function isSamePoint(start: Point, end: Point) {
   return start.x === end.x && start.y === end.y;
 }
 
+function isEditableTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
 function renderMarkerSymbol(shape: MarkerShape, point: Point, color: string, fill: string) {
   if (shape === "triangle") {
     return (
@@ -373,10 +382,12 @@ function OptionButton<T extends string>({
 function DrawingShape({
   object,
   isSelected,
+  isSelectable,
   onSelect,
 }: {
   object: DrawingObject;
   isSelected: boolean;
+  isSelectable: boolean;
   onSelect: (id: string) => void;
 }) {
   const points = object.points ?? [];
@@ -384,16 +395,27 @@ function DrawingShape({
   const color = colorStyles[getObjectColor(object)];
   const markerShape = getMarkerShape(object);
   const sharedProps = {
-    onClick: (event: PointerEvent<SVGGElement>) => {
-      event.stopPropagation();
-      onSelect(object.id);
-    },
-    className: "cursor-pointer transition-opacity hover:opacity-90",
+    onClick: isSelectable
+      ? (event: PointerEvent<SVGGElement>) => {
+          event.stopPropagation();
+          onSelect(object.id);
+        }
+      : undefined,
+    className: `${isSelectable ? "cursor-pointer hover:opacity-90" : ""} transition-opacity`,
   };
 
   if (object.type === "pen" && points.length >= 2 && bounds) {
     return (
       <g {...sharedProps}>
+        <line
+          x1={points[0].x}
+          y1={points[0].y}
+          x2={points[1].x}
+          y2={points[1].y}
+          stroke="transparent"
+          strokeWidth={18}
+          strokeLinecap="round"
+        />
         <line
           x1={points[0].x}
           y1={points[0].y}
@@ -410,6 +432,7 @@ function DrawingShape({
   if (object.type === "marker" && points.length >= 1 && bounds) {
     return (
       <g {...sharedProps}>
+        <circle cx={points[0].x} cy={points[0].y} r={20} fill="transparent" />
         {renderMarkerSymbol(
           markerShape,
           points[0],
@@ -423,6 +446,15 @@ function DrawingShape({
   if (object.type === "arrow" && points.length >= 2 && bounds) {
     return (
       <g {...sharedProps}>
+        <line
+          x1={points[0].x}
+          y1={points[0].y}
+          x2={points[1].x}
+          y2={points[1].y}
+          stroke="transparent"
+          strokeWidth={22}
+          strokeLinecap="round"
+        />
         <line
           x1={points[0].x}
           y1={points[0].y}
@@ -445,6 +477,7 @@ function DrawingShape({
 
 export function DrawingEditor() {
   const [document, setDocument] = useState<DrawingDocument>(() => createSeedDrawing());
+  const [undoHistory, setUndoHistory] = useState<DrawingDocument[]>([]);
   const [tool, setTool] = useState<ToolMode>("select");
   const [toolSettings, setToolSettings] = useState<ToolSettings>({
     penColor: "black",
@@ -456,24 +489,27 @@ export function DrawingEditor() {
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [draftStartPoint, setDraftStartPoint] = useState<Point | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
-  const [isDirty, setIsDirty] = useState(false);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const canvasViewportRef = useRef<HTMLDivElement | null>(null);
 
+  const selectedIds = document.view.selectedIds;
+  const isDirty = undoHistory.length > 0;
   const selectedObject = document.objects.find((object) =>
-    document.view.selectedIds.includes(object.id),
+    selectedIds.includes(object.id),
   );
   const activeTool = tools.find((item) => item.value === tool) ?? tools[0];
   const activeToolHint =
     tool === "select"
-      ? "要素をクリックして選択"
+      ? "要素をクリックして選択。Deleteで削除、Escで1つ戻る"
       : tool === "marker"
-        ? "置きたい場所を1回クリックしてマーカーを配置"
+        ? "置きたい場所を1回クリックしてマーカーを配置。Escで1つ戻る"
       : tool === "arrow"
-        ? `始点を置いてから、${arrowDirectionLabels[toolSettings.arrowDirection]} 方向に長さを決めます`
+        ? draftStartPoint
+          ? "Escで今回の矢印を中止"
+          : `始点を置いてから、${arrowDirectionLabels[toolSettings.arrowDirection]} 方向に長さを決めます`
         : draftStartPoint
-          ? "次点をクリックして線を確定"
-          : "始点をクリックして線を書き始める";
+          ? "次点をクリックして線を確定。Escで中止"
+          : "始点をクリックして線を書き始める。Escで1つ戻る";
   const validationErrors = validateDrawing(document);
   const scaledWidth = document.canvas.width * document.view.zoom;
   const scaledHeight = document.canvas.height * document.view.zoom;
@@ -578,6 +614,7 @@ export function DrawingEditor() {
     const point = getCanvasPoint(event);
 
     if (tool === "marker") {
+      setUndoHistory((current) => [...current, document]);
       setDocument((current) => {
         const nextIndex = current.objects.filter((item) => item.type === tool).length + 1;
         const nextObject = createObjectAt(tool, point, point, nextIndex, toolSettings);
@@ -596,7 +633,6 @@ export function DrawingEditor() {
         };
       });
       setDraftStartPoint(null);
-      setIsDirty(true);
       return;
     }
 
@@ -615,6 +651,7 @@ export function DrawingEditor() {
       return;
     }
 
+    setUndoHistory((current) => [...current, document]);
     setDocument((current) => {
       const nextIndex = current.objects.filter((item) => item.type === tool).length + 1;
       const nextObject = createObjectAt(tool, draftStartPoint, finalizedPoint, nextIndex, toolSettings);
@@ -630,10 +667,9 @@ export function DrawingEditor() {
           ...current.view,
           selectedIds: [nextObject.id],
         },
-      };
-    });
+        };
+      });
     setDraftStartPoint(null);
-    setIsDirty(true);
   }
 
   function handleZoom(nextZoom: number) {
@@ -646,25 +682,84 @@ export function DrawingEditor() {
     }));
   }
 
-  function handleDeleteSelected() {
-    if (!selectedObject) {
+  const handleDeleteSelected = useCallback(() => {
+    const deletableIds = selectedIds.filter((id) =>
+      document.objects.some((object) => object.id === id),
+    );
+
+    if (deletableIds.length === 0) {
       return;
     }
 
+    const deletableIdSet = new Set(deletableIds);
+
+    setUndoHistory((current) => [...current, document]);
     setDocument((current) => ({
       ...current,
       metadata: {
         ...current.metadata,
         updatedAt: new Date().toISOString(),
       },
-      objects: current.objects.filter((object) => object.id !== selectedObject.id),
+      objects: current.objects.filter((object) => !deletableIdSet.has(object.id)),
       view: {
         ...current.view,
-        selectedIds: [],
+        selectedIds: current.view.selectedIds.filter((id) => !deletableIdSet.has(id)),
       },
     }));
-    setIsDirty(true);
-  }
+    setDraftStartPoint(null);
+  }, [document, selectedIds]);
+
+  const handleUndo = useCallback(() => {
+    if (undoHistory.length === 0) {
+      return;
+    }
+
+    const previousDocument = undoHistory[undoHistory.length - 1];
+
+    setDocument(previousDocument);
+    setUndoHistory((current) => current.slice(0, -1));
+    setDraftStartPoint(null);
+    setHoverPoint(null);
+  }, [undoHistory]);
+
+  useEffect(() => {
+    function handleWindowKeyDown(event: KeyboardEvent) {
+      if (isEditableTarget(event.target)) {
+        return;
+      }
+
+      if (event.key === "Escape") {
+        if (draftStartPoint) {
+          event.preventDefault();
+          setDraftStartPoint(null);
+          return;
+        }
+
+        if (undoHistory.length === 0) {
+          return;
+        }
+
+        event.preventDefault();
+        handleUndo();
+        return;
+      }
+
+      if (event.key !== "Delete" && event.key !== "Backspace") {
+        return;
+      }
+
+      if (tool !== "select" || selectedIds.length === 0) {
+        return;
+      }
+
+      event.preventDefault();
+      handleDeleteSelected();
+    }
+
+    window.addEventListener("keydown", handleWindowKeyDown);
+
+    return () => window.removeEventListener("keydown", handleWindowKeyDown);
+  }, [draftStartPoint, handleDeleteSelected, handleUndo, selectedIds, tool, undoHistory.length]);
 
   return (
     <main className="h-screen overflow-hidden bg-[#dfeadf] p-3 text-[#20362a]">
@@ -868,14 +963,6 @@ export function DrawingEditor() {
                   </div>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={handleDeleteSelected}
-                className="mt-3 rounded-[18px] border border-[#d8c9c9] bg-[#fff8f8] px-3 py-3 text-sm font-semibold text-[#7a4e4e] disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={!selectedObject}
-              >
-                選択中を削除
-              </button>
             </div>
           </aside>
 
@@ -912,6 +999,7 @@ export function DrawingEditor() {
                         key={object.id}
                         object={object}
                         isSelected={document.view.selectedIds.includes(object.id)}
+                        isSelectable={tool === "select"}
                         onSelect={(id) => updateSelection([id])}
                       />
                     ))}
@@ -975,7 +1063,7 @@ export function DrawingEditor() {
                   ) : null}
 
                   {hoverPoint ? (
-                    <g>
+                    <g className="pointer-events-none">
                       <circle cx={hoverPoint.x} cy={hoverPoint.y} r="7" fill="#1f5c43" opacity="0.8" />
                       <line
                         x1={hoverPoint.x - 22}
